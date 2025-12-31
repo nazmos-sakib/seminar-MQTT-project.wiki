@@ -91,7 +91,7 @@ sudo mosquitto_passwd /etc/mosquitto/passwd controller
 
 ### 2.3 ACL Enforcement (Topic Isolation)
 
-* Create ACL file:
+* Create ACL(Access Control List) file:
 ```bash
 sudo nano /etc/mosquitto/acl
 ``` 
@@ -117,8 +117,13 @@ topic read factory/+/status
 topic write factory/+/commands
 ```
 
-* Update config:
+* Update Mosquitto config:
 ```bash
+sudo nano /etc/mosquitto/mosquitto.conf
+```
+> Add this line to your Mosquitto configuration:
+
+```text
 acl_file /etc/mosquitto/acl
 ```
 
@@ -127,36 +132,81 @@ acl_file /etc/mosquitto/acl
 sudo systemctl restart mosquitto
 ```
 
+* Verify ACLs Are Working. 
+Example test:
+```bash
+mosquitto_pub -u sensor_machine01 -P password \
+-t factory/machine02/telemetry -m "test"
+```
+
 ## 3. MQTT TLS (Strongly Recommended)
 
-* Generate certificates (simplified local CA):
+### 3.1 Generate certificates (simplified local CA):
 
 ```bash
-mkdir ~/mqtt_certs && cd ~/mqtt_certs
+mkdir -p /etc/mosquitto/certs && cd /etc/mosquitto/certs
 openssl genrsa -out ca.key 2048
 openssl req -new -x509 -days 3650 -key ca.key -out ca.crt
 ```
 
-
 * Broker cert:
-
 ```bash
 openssl genrsa -out broker.key 2048
 openssl req -new -key broker.key -out broker.csr
 openssl x509 -req -in broker.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out broker.crt -days 365
 ```
 
-
-* Configure Mosquitto TLS:
+### 3.2 Permissions Matter (Critical)
+* Mosquitto runs as user mosquitto.
+Ensure it can read the certificates:
 
 ```bash
-cafile /home/pi/mqtt_certs/ca.crt
-certfile /home/pi/mqtt_certs/broker.crt
-keyfile /home/pi/mqtt_certs/broker.key
+sudo chown -R root:mosquitto /etc/mosquitto/certs
+sudo chmod 750 /etc/mosquitto/certs
+sudo chmod 640 /etc/mosquitto/certs/*
 ```
 
+### 3.3 Add TLS configuration in Mosquitto config:
+```bash
+sudo nano /etc/mosquitto/mosquitto.conf
+```
+> Add this line to your Mosquitto configuration:
+
+```text
+cafile /etc/mosquitto/certs/ca.crt
+certfile /etc/mosquitto/certs/broker.crt
+keyfile /etc/mosquitto/certs/broker.key
+```
 
 * Restart broker.
+```bash
+sudo systemctl restart mosquitto
+```
+
+### 3.4 Verify TLS Is Actually Active
+3.4.1 Check listening ports
+```bash
+ss -ltnp | grep mosquitto
+```
+
+You should see:
+> LISTEN 0 128 0.0.0.0:8883
+
+3.4.2 Test TLS connection
+```bash
+mosquitto_sub \
+-h localhost \
+-p 8883 \
+--cafile /home/pi/mqtt_certs/ca.crt \
+-u controller \
+-P <password> \
+-t factory/#
+```
+
+If it connects:
+> * TLS is working.  
+> * Certificates are correct.   
+> * ACLs are still enforced.   
 
 ## 4. Database Layer (Telemetry Storage)
 
