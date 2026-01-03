@@ -141,29 +141,116 @@ mosquitto_pub -u sensor_machine01 -P password \
 
 ## 3. MQTT TLS (Strongly Recommended)
 
-### 3.1 Generate certificates (simplified local CA):
+### 3.1 Find hostname
+```bash
+hostname
+```
 
+Example output:
+```
+ras-pi2
+```
+this hostname is needed when creating certificates.
+
+### 3.2 Create OpenSSL SAN Config File
 ```bash
 mkdir -p /etc/mosquitto/certs && cd /etc/mosquitto/certs
-openssl genrsa -out ca.key 2048
-openssl req -new -x509 -days 3650 -key ca.key -out ca.crt
+sudo nano -l broker_ext.cnf
+```
+
+Paste the following content and update CN value with hostname from 3.1 instruction. 
+```text
+[ req ]
+default_bits       = 2048
+prompt             = no
+default_md         = sha256
+distinguished_name = dn
+req_extensions     = req_ext
+
+[ dn ]
+C  = DE
+ST = Some-State
+O  = Internet Widgits Pty Ltd
+CN = ras-pi2
+
+[ req_ext ]
+subjectAltName = @alt_names
+
+[ alt_names ]
+DNS.1 = ras-pi2
+DNS.2 = ras-pi2.local
+IP.1  = 192.168.1.101
+```
+
+### 3.3 Generate certificates (simplified local CA):
+* Order is mandatory:
+```vbnet
+ca.key + ca.crt  →  broker.key + broker.csr  →  broker.crt
+```
+
+```bash
+sudo openssl genrsa -out ca.key 2048
+sudo openssl req -new -x509 -days 3650 -key ca.key -out ca.crt
 ```
 
 * Broker cert:
 ```bash
-openssl genrsa -out broker.key 2048
-openssl req -new -key broker.key -out broker.csr
-openssl x509 -req -in broker.csr -CA ca.crt -CAkey ca.key -CAcreateserial -out broker.crt -days 365
+sudo openssl genrsa -out broker.key 2048
+sudo openssl req -new -key broker.key -out broker.csr -config broker_ext.cnf
+```
+
+```bash
+sudo openssl x509 -req \
+  -in broker.csr \
+  -CA ca.crt \
+  -CAkey ca.key \
+  -CAcreateserial \
+  -out broker.crt \
+  -days 365 \
+  -sha256 \
+  -extensions req_ext \
+  -extfile broker_ext.cnf
 ```
 
 ### 3.2 Permissions Matter (Critical)
 * Mosquitto runs as user mosquitto.
 Ensure it can read the certificates:
 
+**Required permissions:**
+
+* Place files in /etc/mosquitto/certs/ (common and recommended).
+* Ownership: chown mosquitto:mosquitto /etc/mosquitto/certs/* (or root:mosquitto).
+* Permissions:
+* *  server.crt and ca.crt: 644 (world-readable) or 640 (group-readable).
+* * server.key (private key): 600 or 640 — never world-readable! Others must not read it.
+
+* The directory /etc/mosquitto/certs should be at least 750 or 755.
+
+* _**3.2.1**_ directory permissions (MOST IMPORTANT)
+```bash
+sudo chown root:mosquitto /etc/mosquitto/certs
+sudo chmod 750 /etc/mosquitto/certs
+
+```
+* _**3.2.2**_ file permissions
+```bash
+sudo chmod 640 /etc/mosquitto/certs/*.crt
+sudo chmod 640 /etc/mosquitto/certs/*.cnf
+sudo chmod 600 /etc/mosquitto/certs/*.key
+sudo chmod 644 /etc/mosquitto/certs/ca.srl
+```
 ```bash
 sudo chown -R root:mosquitto /etc/mosquitto/certs
 sudo chmod 750 /etc/mosquitto/certs
-sudo chmod 640 /etc/mosquitto/certs/*
+sudo -i
+chmod 640 /etc/mosquitto/certs/*
+```
+* Final Expected Listing
+```text
+drwxr-x--- root mosquitto /etc/mosquitto/certs
+-rw-r----- root mosquitto broker.key
+-rw-r----- root mosquitto broker.crt
+-rw-r----- root mosquitto ca.crt
 ```
 
 ### 3.3 Add TLS configuration in Mosquitto config:
@@ -412,4 +499,38 @@ mosquitto_pub -u sensor_machine01 \
 
 ```bash
 sqlite3 factory.db "SELECT * FROM telemetry;"
+```
+
+## Useful commands:
+* mosquitto service journal 
+```bash
+sudo journalctl -u mosquitto -n 20
+```
+
+* process
+```bash
+ps aux | grep mosquitto
+```
+
+* show content of ca.crt file
+```bash
+openssl x509 -in ca.crt -text -noout
+```
+
+* verify certificate
+```bash
+openssl x509 -in broker.crt -noout -subject -ext subjectAltName
+```
+
+* verify CA correctness:
+```bash
+openssl x509 -in ca.crt -noout -text | grep -A2 "Basic Constraints"
+```
+
+* 
+```bash
+```
+
+* 
+```bash
 ```
