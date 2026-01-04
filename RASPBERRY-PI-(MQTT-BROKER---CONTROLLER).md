@@ -557,9 +557,22 @@ sudo systemctl start iiot-controller
 * Test publish:
 
 ```bash
-mosquitto_pub -u sensor_machine01 \
+mosquitto_pub \
+  -h naz-pi2 \
+  -p 8883 \
+  --cafile /etc/mosquitto/certs/ca.crt \
+  -V mqttv311 \
+  -u machine01_flame01 \
+  -P flame01pass \
+  -i test_sensor_machine01 \
   -t factory/machine01/telemetry \
-  -m '{"timestamp":"2025-01-01","hall_rms":2.3,"smoke_ppm":120,"temperature_c":55,"flame":false}'
+  -m '{
+    "timestamp": "2026-01-04T15:37:33Z",
+    "hall_rms": 1.2,
+    "smoke_ppm": 10,
+    "temperature_c": 34.5,
+    "flame": 0
+  }'
 ```
 
 
@@ -574,9 +587,11 @@ sqlite3 factory.db "SELECT * FROM telemetry;"
 ```bash
 sudo journalctl -u mosquitto -n 20 --no-pager
 sudo journalctl -u mosquitto --no-pager | grep -i listen
-
 ```
-
+follow logs live:
+```bash
+journalctl -u your_service_name -f
+```
 * process
 ```bash
 ps aux | grep mosquitto
