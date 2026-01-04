@@ -10,8 +10,18 @@ sudo apt install -y \
   python3-pip \
   python3-venv \
   sqlite3 \
-  ufw
+  ufw \
+  curl \
+  wget \
+  openssl \
+  ca-certificates
 ```
+
+* For TLS support
+``` bash
+sudo apt install -y libssl-dev  
+```
+
 Enable basic firewall (industrial baseline):
 ``` bash
 sudo ufw allow ssh
@@ -22,37 +32,6 @@ sudo ufw enable
 ## 2. Mosquitto MQTT Broker Configuration
 ### 2.1 Disable Anonymous Access (Critical)
 
-* Edit config file:
-
-```bash
-sudo nano /etc/mosquitto/mosquitto.conf
-```
-
-* Replace contents with:
-```txt
-# Persistence
-persistence true
-persistence_location /var/lib/mosquitto/
-
-# Logging
-log_dest file /var/log/mosquitto/mosquitto.log
-log_dest syslog
-log_type error
-log_type warning
-log_type notice
-
-# Listener
-listener 8883
-protocol mqtt
-
-# Security
-allow_anonymous false
-password_file /etc/mosquitto/passwd
-
-# Include additional configs
-include_dir /etc/mosquitto/conf.d
-
-```
 * Create the password file and add a user (replace username with your desired username):
 ```bash
 sudo mosquitto_passwd -c /etc/mosquitto/passwd username
@@ -72,15 +51,9 @@ sudo mosquitto_passwd /etc/mosquitto/passwd anotheruser
   
     The password file must be readable only by the Mosquitto user. Correct permissions:
 ```bash
-sudo chown root:mosquitto /etc/mosquitto/passwd
+sudo chown mosquitto:mosquitto /etc/mosquitto/passwd
 sudo chmod 640 /etc/mosquitto/passwd
 ``` 
-
-* Restart broker:
-```bash
-sudo systemctl restart mosquitto
-sudo systemctl enable mosquitto
-```
 
 ### 2.2 Create MQTT Users (Per-Node Credentials)
 ```bash
@@ -95,7 +68,6 @@ sudo mosquitto_passwd /etc/mosquitto/passwd controller
 ```bash
 sudo nano /etc/mosquitto/acl
 ``` 
-
 
 > Example:
 
@@ -117,19 +89,65 @@ topic read factory/+/status
 topic write factory/+/commands
 ```
 
-* Update Mosquitto config:
+* permission
+```bash
+sudo chown mosquitto:mosquitto /etc/mosquitto/acl
+sudo chmod 644 /etc/mosquitto/acl
+```
+
+* Oplional - Add user to mosquitto group (more restrictive)
+```bash
+sudo usermod -aG mosquitto pi2
+newgrp mosquitto
+```
+
+* Edit config file:
+
 ```bash
 sudo nano /etc/mosquitto/mosquitto.conf
 ```
-> Add this line to your Mosquitto configuration:
 
-```text
+* Replace contents with:
+```txt
+# ----------------------------
+# Persistence
+# ----------------------------
+persistence true
+persistence_location /var/lib/mosquitto/
+
+# ----------------------------
+# Logging
+# ----------------------------
+log_dest file /var/log/mosquitto/mosquitto.log
+log_dest syslog
+log_type error
+log_type warning
+log_type notice
+
+# ----------------------------
+# Listener + TLS
+# ----------------------------
+listener 8883
+protocol mqtt
+
+
+# ----------------------------
+# Security
+# ----------------------------
+allow_anonymous false
+password_file /etc/mosquitto/passwd
 acl_file /etc/mosquitto/acl
+
+# ----------------------------
+# Include additional configs (optional)
+# ----------------------------
+include_dir /etc/mosquitto/conf.d
 ```
 
-* Restart:
+* Restart broker:
 ```bash
 sudo systemctl restart mosquitto
+sudo systemctl enable mosquitto
 ```
 
 * Verify ACLs Are Working. 
@@ -229,8 +247,7 @@ Ensure it can read the certificates:
 * _**3.2.1**_ directory permissions (MOST IMPORTANT)
 ```bash
 sudo chown root:mosquitto /etc/mosquitto/certs
-sudo chmod 750 /etc/mosquitto/certs
-
+sudo chmod 755 /etc/mosquitto/certs
 ```
 * _**3.2.2**_ file permissions
 ```bash
@@ -239,15 +256,9 @@ sudo chmod 640 /etc/mosquitto/certs/*.cnf
 sudo chmod 600 /etc/mosquitto/certs/*.key
 sudo chmod 644 /etc/mosquitto/certs/ca.srl
 ```
-```bash
-sudo chown -R root:mosquitto /etc/mosquitto/certs
-sudo chmod 750 /etc/mosquitto/certs
-sudo -i
-chmod 640 /etc/mosquitto/certs/*
-```
 * Final Expected Listing
 ```text
-drwxr-x--- root mosquitto /etc/mosquitto/certs
+drwxr-xr-x root mosquitto .
 -rw-r----- root mosquitto broker.key
 -rw-r----- root mosquitto broker.crt
 -rw-r----- root mosquitto ca.crt
@@ -265,6 +276,52 @@ certfile /etc/mosquitto/certs/broker.crt
 keyfile /etc/mosquitto/certs/broker.key
 ```
 
+* Final mosquitto.conf:
+```text
+# ----------------------------
+# Persistence
+# ----------------------------
+persistence true
+persistence_location /var/lib/mosquitto/
+
+# ----------------------------
+# Logging
+# ----------------------------
+log_dest file /var/log/mosquitto/mosquitto.log
+log_dest syslog
+log_type error
+log_type warning
+log_type notice
+
+# ----------------------------
+# Listener + TLS
+# ----------------------------
+listener 8883
+protocol mqtt
+
+
+# ----------------------------
+# TLS files
+# ----------------------------
+
+cafile /etc/mosquitto/certs/ca.crt
+certfile /etc/mosquitto/certs/broker.crt
+keyfile /etc/mosquitto/certs/broker.key
+
+# ----------------------------
+# Security
+# ----------------------------
+allow_anonymous false
+password_file /etc/mosquitto/passwd
+acl_file /etc/mosquitto/acl
+
+# ----------------------------
+# Include additional configs (optional)
+# ----------------------------
+include_dir /etc/mosquitto/conf.d
+```
+
+
 * Restart broker.
 ```bash
 sudo systemctl restart mosquitto
@@ -272,22 +329,30 @@ sudo systemctl restart mosquitto
 
 ### 3.4 Verify TLS Is Actually Active
 3.4.1 Check listening ports
+```bash 
+sudo ss -ltnp | grep mosquitto
+```
+or
 ```bash
-ss -ltnp | grep mosquitto
+sudo ss -ltnp | grep 888
+sudo ss -ltnp | grep '\[::\]:8883'
 ```
 
-You should see:
+You should see something like:
 > LISTEN 0 128 0.0.0.0:8883
 
 3.4.2 Test TLS connection
 ```bash
-mosquitto_sub \
--h localhost \
--p 8883 \
---cafile /home/pi/mqtt_certs/ca.crt \
--u controller \
--P <password> \
--t factory/#
+mosquitto_pub \
+  -h ras-pi2 \
+  -p 8883 \
+  --cafile /etc/mosquitto/certs/ca.crt \
+  -V mqttv311 \
+  -u machine01_flame01 \
+  -P Pass \
+  -i test_sensor_machine01 \
+  -t factory/machine01/telemetry \
+  -m "self test data 1"
 ```
 
 If it connects:
@@ -504,7 +569,9 @@ sqlite3 factory.db "SELECT * FROM telemetry;"
 ## Useful commands:
 * mosquitto service journal 
 ```bash
-sudo journalctl -u mosquitto -n 20
+sudo journalctl -u mosquitto -n 20 --no-pager
+sudo journalctl -u mosquitto --no-pager | grep -i listen
+
 ```
 
 * process
