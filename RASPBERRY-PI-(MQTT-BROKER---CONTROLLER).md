@@ -393,7 +393,10 @@ CREATE TABLE node_status (
 
 ```
 
-* Exit SQLite.
+* Exit sqlite3 prompt:
+```bash
+.exit
+```
 
 ## 5. Python Controller Service (Core Logic)
 ### 5.1 Python Environment
